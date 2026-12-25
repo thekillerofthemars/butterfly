@@ -1,6 +1,20 @@
 #ifndef SERIAL_H
 #define SERIAL_H
 
+/*
+ * UART transport for ButteRFly on the Nordic PCA10059 dongle (replaces USB CDC).
+ *
+ *   Dongle    Flipper Zero
+ *   P0.24  <- pin 13 (TX)
+ *   P0.20  -> pin 14 (RX)
+ *   GND    -- pin 8, 11 or 18
+ *   VBUS   <- pin 1 (5V). Never plug the dongle into USB at the same time.
+ *
+ * UARTE1 is used because the SDK drivers already own the UARTE0 interrupt.
+ */
+
+/* The USB headers are unused now, but kept so that files which pick up SDK
+ * declarations through this header still compile. */
 #include "nrf.h"
 #include "nrf_delay.h"
 #include "nrf_drv_usbd.h"
@@ -13,71 +27,40 @@
 #include "app_usbd_cdc_acm.h"
 #include "app_usbd_serial_num.h"
 #include "nrf_cli_uart.h"
+#include "app_timer.h"
 
 #include "core.h"
 
 class Core;
 
-//#define RX_BUFFER_SIZE 1024
-#define RX_BUFFER_SIZE 1024
-#define TX_BUFFER_SIZE 1024
+#define UART_RX_PIN         24      /* P0.24 */
+#define UART_TX_PIN         20      /* P0.20 */
+#define UART_BAUDRATE       UARTE_BAUDRATE_BAUDRATE_Baud115200
+#define UART_IRQ_PRIORITY   6       /* Below the radio and timers. */
 
-#define PREAMBLE_WHAD_1 0xAC
-#define PREAMBLE_WHAD_2 0xBE
-
-#define USBD_POWER_DETECTION    true
-#define CDC_ACM_COMM_INTERFACE  0
-#define CDC_ACM_COMM_EPIN       NRF_DRV_USBD_EPIN2
-
-#define CDC_ACM_DATA_INTERFACE  1
-#define CDC_ACM_DATA_EPIN       NRF_DRV_USBD_EPIN1
-#define CDC_ACM_DATA_EPOUT      NRF_DRV_USBD_EPOUT1
-
-typedef void (Core::*CoreCallback) (uint8_t*, size_t);
-
-typedef struct rxUartState {
-  int index;
-  bool decoding;
-  uint8_t last_received_byte;
-} rxUartState;
-
-typedef struct txUartState {
-  size_t size;
-  bool waiting;
-  bool done;
-} txUartState;
+#define RX_BUFFER_SIZE      1024
+#define TX_BUFFER_SIZE      1024
 
 class SerialComm {
     public:
-        CoreCallback inputCallback;
-        Core *coreInstance;
-
-        rxUartState rxState;
-        txUartState txState;
-        uint8_t rxBuffer[RX_BUFFER_SIZE];
-        uint8_t txBuffer[TX_BUFFER_SIZE];
-        bool txInProgress;
-
-        uint8_t currentByte;
         static SerialComm *instance;
-
-        static void cdcAcmHandler(app_usbd_class_inst_t const * p_inst,app_usbd_cdc_acm_user_event_t event);
-        static void usbdHandler(app_usbd_event_type_t event);
-
 
         SerialComm(void);
         bool send(uint8_t *buffer, size_t size);
         void init();
         void process();
+        void handleInterrupt();
+
+    private:
+        /* Filled by the interrupt, emptied by process(). */
+        uint8_t rxBuffer[RX_BUFFER_SIZE];
+        volatile uint16_t rxHead;
+        volatile uint16_t rxTail;
+
+        /* EasyDMA targets, which must live in RAM. */
+        uint8_t rxByte;
+        uint8_t txBuffer[TX_BUFFER_SIZE];
+        volatile bool txDone;
 };
 
-APP_USBD_CDC_ACM_GLOBAL_DEF(m_app_cdc_acm,
-                            SerialComm::cdcAcmHandler,
-                            CDC_ACM_COMM_INTERFACE,
-                            CDC_ACM_DATA_INTERFACE,
-                            CDC_ACM_COMM_EPIN,
-                            CDC_ACM_DATA_EPIN,
-                            CDC_ACM_DATA_EPOUT,
-                            APP_USBD_CDC_COMM_PROTOCOL_NONE
-);
 #endif

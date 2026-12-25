@@ -1,0 +1,31 @@
+name: PCA10059 UART build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+    - name: Install toolchain
+      run: |
+        mkdir .toolchain
+        wget -q https://developer.arm.com/-/media/Files/downloads/gnu/14.3.rel1/binrel/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi.tar.xz
+        tar xf arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi.tar.xz -C .toolchain
+    - name: Install nRF5 SDK
+      run: |
+        mkdir .sdk
+        wget -q https://nsscprodmedia.blob.core.windows.net/prod/software-and-other-downloads/sdks/nrf5/binaries/nrf5_sdk_17.1.0_ddde560.zip
+        unzip -q nrf5_sdk_17.1.0_ddde560.zip -d .sdk
+        echo -ne "GNU_INSTALL_ROOT ?= $(pwd)/.toolchain/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi/bin/\nGNU_VERSION ?= 14.3.1\nGNU_PREFIX ?= arm-none-eabi\n" > .sdk/nRF5_SDK_17.1.0_ddde560/components/toolchain/gcc/Makefile.posix
+    - name: Build
+      run: make PLATFORM=BOARD_PCA10059 SDK_ROOT=$(pwd)/.sdk/nRF5_SDK_17.1.0_ddde560
+    - uses: actions/upload-artifact@v4
+      with:
+        name: butterfly-uart-pca10059
+        path: build/nrf52840_xxaa.hex
+        if-no-files-found: error

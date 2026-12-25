@@ -1639,6 +1639,12 @@ void Core::configurePowerAmplifier(bool enabled) {
 
 #endif
 
+/* The UART is much slower than USB, so the packet notifications waiting to be
+ * sent are capped. Command results and discovery replies are always kept. */
+#define MAX_QUEUED_MESSAGES 8
+
+extern "C" void whad_free_message_resources(Message *p_msg);
+
 void core_send_bytes(uint8_t *p_bytes, int size)
 {
     if (Core::instance != NULL)
@@ -1791,22 +1797,18 @@ void Core::sendDebug(uint8_t *buffer, uint8_t size) {
 }
 
 void Core::pushMessageToQueue(whad::NanoPbMsg *msg) {
-	MessageQueueElement *element = (MessageQueueElement*)malloc(sizeof(MessageQueueElement));
-	element->message = msg->getRaw();
-	element->nextElement = NULL;
-	if (this->messageQueue.size == 0) {
-		this->messageQueue.firstElement = element;
-		this->messageQueue.lastElement = element;
-	}
-	else {
-		/* We insert the message at the end of the queue. */
-		this->messageQueue.lastElement->nextElement = element;
-		this->messageQueue.lastElement = element;
-	}
-	this->messageQueue.size = this->messageQueue.size + 1;
+	this->pushMessageToQueue(msg->getRaw());
 }
 
 void Core::pushMessageToQueue(Message *msg) {
+	if ((this->messageQueue.size >= MAX_QUEUED_MESSAGES) &&
+		(msg->which_msg != Message_generic_tag) &&
+		(msg->which_msg != Message_discovery_tag)) {
+		whad_free_message_resources(msg);
+		free(msg);
+		return;
+	}
+
 	MessageQueueElement *element = (MessageQueueElement*)malloc(sizeof(MessageQueueElement));
 	element->message = msg;
 	element->nextElement = NULL;
@@ -1855,15 +1857,17 @@ void Core::loop() {
             //this->getLedModule()->on(LED2);
             this->processInputMessage(msg);
         }
-        if (message != NULL) {
+        /* Encode the next message only once the previous one has left, so a
+           frame is never cut off by a full TX buffer. */
+        if (message != NULL && whad_transport_get_txbuf_size() == 0) {
           if (whad_send_message(message) == WHAD_ERROR)
           {
               //this->getLedModule()->on(LED1);
           }
           free(message);
-          message = this->popMessageFromQueue();
+          message = NULL;
         }
-        else {
+        if (message == NULL) {
           message = this->popMessageFromQueue();
         }
     }
